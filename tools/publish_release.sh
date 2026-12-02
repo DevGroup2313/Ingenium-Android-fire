@@ -13,6 +13,9 @@ if [ $# -lt 2 ] || [ $(($# % 2)) -ne 0 ]; then
 fi
 TAG="latest"
 APP="${APP_NAME:-Ingenium}"
+# 8.27: the phones' and tablets' workflows name their platform in INGENIUM_PLATFORM (the computers' pass it as the first argument); without
+# this line the step that keeps each version (set -u) stopped here after the files were published, and the run was marked failed
+PLATFORM="${PLATFORM:-${INGENIUM_PLATFORM:-this device}}"
 TITLE="$APP (latest build)"
 NOTES_FILE="$RUNNER_TEMP/notes.md"
 # 6.8: every branch publishes to this one release, so a build never replaces a newer one of the same platform: an older
