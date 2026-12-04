@@ -130,19 +130,29 @@ jobs:
               echo "ING_LINEAGE=$GITHUB_WORKSPACE/signing/lineage-2026.bin"
             } >> "$GITHUB_ENV"
             echo "Signed with the new key (27 October 2026), handed over from the old key by the signing lineage."
-            if [ -f signing/ingenium-release.keystore ]; then
-              echo "::notice::The new key signs Ingenium now. The old key's file, signing/ingenium-release.keystore, is no longer needed in this repository and can be deleted."
-            fi
           elif [ -n "$KEY_B64" ] && [ -n "$KEY_PASS" ]; then
             printf '%s' "$KEY_B64" | base64 -d > signing/release.keystore
             echo "::add-mask::$KEY_PASS"
             echo "ANDROID_KEYSTORE_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
             [ -n "$KEY_ALIAS" ] && echo "ANDROID_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
             echo "Signed with the key in this repository's secrets."
-          elif [ -f signing/ingenium-release.keystore ]; then
-            echo "::warning::Signed with the old key, which has been seen in public. Add the secret ANDROID_SIGNING_PASSPHRASE (signing/SIGNING.txt) and the next build moves the app to the new key."
           else
-            echo "::warning::No signing key in the secrets: this build is signed with a throwaway key and the next build will not install over it."
+            # 8.33 (4 December 2026): the old key is no longer among this repository's files. Until the secret above is added
+            # it still signs, so the app on the tablet keeps updating: it is read from the repository's history (a commit that
+            # kept it), checked against its fingerprint, held in this build's own folder outside the project, and forgotten
+            # after the build ("Forget the signing keys"). The app's certificate is then checked before anything is published.
+            OLD=ada6b73907bc086a6eabd0b3b9bd319d56a8ebe8
+            S="$RUNNER_TEMP/ingenium-signing"; mkdir -p -m 700 "$S"
+            git fetch --no-tags --depth 1 origin "$OLD" > /dev/null 2>&1 \
+              || { echo "::error::The old signing key could not be read from this repository's history."; exit 1; }
+            git cat-file blob "$OLD:signing/ingenium-release.keystore" > "$S/history.keystore"
+            echo "b081e39f6f10b9d8908381bd00f9e62218ef1aefa2d1e623e85ea1a10ffd3636  $S/history.keystore" | sha256sum -c --quiet - \
+              || { echo "::error::The key read from the history is not Ingenium's."; rm -rf "$S"; exit 1; }
+            {
+              echo "ING_HISTORY_KEYSTORE=$S/history.keystore"
+              echo "ING_EXPECT_CERT=5106fc9f4a4b09a5ad09222fd6dd5612d4fcc5479950da013eadb1f2fa2b7562"
+            } >> "$GITHUB_ENV"
+            echo "::warning::Signed with the old key, which has been seen in public (read from this repository's history; it is no longer among its files). Add the secret ANDROID_SIGNING_PASSPHRASE (signing/SIGNING.txt) and the next build moves the app to the new key."
           fi
       - name: Build the app
         working-directory: ingenium_android_project
@@ -150,6 +160,20 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew ingeniumApk --no-daemon --stacktrace
+
+      - name: The app is signed with the key the tablet already knows
+        # 8.33: while the old key signs (read from the history above), both apps' certificates are checked against it, so a
+        # build signed with any other key, which Android would refuse over the app on the tablet, is never published
+        if: env.ING_EXPECT_CERT != ''
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          for f in ingenium_android_project/app/build/outputs/apk/release/ingenium.apk ingenium_android_project/app/build/outputs/apk/release/ingenium-no-model.apk; do
+            [ -f "$f" ] || continue
+            "$BT/apksigner" verify --print-certs "$f" > "$RUNNER_TEMP/certs.txt"
+            grep -q "SHA-256 digest: $ING_EXPECT_CERT" "$RUNNER_TEMP/certs.txt" \
+              || { cat "$RUNNER_TEMP/certs.txt"; echo "::error::$(basename "$f") is not signed with Ingenium's key."; exit 1; }
+          done
+          echo "Both apps are signed with Ingenium's key (certificate SHA-256 5106fc9f...)."
 
       - name: Forget the signing keys (nothing after this step can read them)
         # 6.7 (security audit): the keys opened for signing, their passwords and the lineage's paths leave the runner as
@@ -162,6 +186,7 @@ jobs:
             echo "ING_OLD_KEY_PASS="
             echo "ING_OLD_KEYSTORE="
             echo "ING_LINEAGE="
+            echo "ING_HISTORY_KEYSTORE="
           } >> "$GITHUB_ENV"
           echo "The signing keys are gone from this runner."
 

@@ -33,8 +33,7 @@ What happens then
   models and work stay.
 - From then on, an app signed with the old key alone no longer installs
   over yours. This is what protects you.
-- The build log says "Signed with the new key". The old key's file
-  (ingenium-release.keystore) can then be deleted from this folder.
+- The build log says "Signed with the new key".
 
 Keep the passphrase safe and private, with a copy away from the computer.
 Anyone with this repository and the passphrase could sign apps as you.
@@ -42,6 +41,22 @@ Without the passphrase, the encrypted file is of no use to anyone.
 
 Until the secret is added, builds are still signed with the old key, so
 the apps keep updating, and the build log says so.
+
+The old key's file
+------------------
+
+Since Ingenium 8.33 (4 December 2026) the old key's file,
+ingenium-release.keystore, is no longer in this folder. The owner holds a
+copy. Until the secret above is added, GitHub's build reads the old key
+from this repository's history (a commit that kept it), checks it against
+its fingerprint, keeps it in a folder of that build's own outside the
+project, signs, checks that the app carries the old key's certificate, and
+forgets the key before anything is published.
+
+The file stays in the repository's history, where anyone can still find
+it. That is why the move to the new key matters: once the secret is
+added, an app signed with the old key alone no longer installs over
+yours.
 
 The iPhone and iPad app is not signed here: Apple requires you to sign it
 with your own Apple ID when you install it (see INSTALL_MOBILE.md).

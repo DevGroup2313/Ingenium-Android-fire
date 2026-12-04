@@ -81,8 +81,12 @@ android {
                 keyAlias (System.getenv('ANDROID_KEY_ALIAS') ?: 'app')
                 keyPassword pw
             } else {
-                // until the owner's new key is in the secrets: the old key, which has been seen in public (signing/SIGNING.txt)
-                def old = new File(repoRoot, 'signing/ingenium-release.keystore')
+                // until the owner's new key is in the secrets: the old key, which has been seen in public (signing/SIGNING.txt).
+                // 8.33: it is no longer among the repository's files. GitHub's build reads it from the repository's history into
+                // a folder of its own and names it in ING_HISTORY_KEYSTORE; on a computer, a copy put at
+                // signing/ingenium-release.keystore still serves (.gitignore keeps it out of the repository).
+                def hk = System.getenv('ING_HISTORY_KEYSTORE')
+                def old = (hk && new File(hk).exists()) ? new File(hk) : new File(repoRoot, 'signing/ingenium-release.keystore')
                 if (old.exists()) {
                     storeFile old
                     storePassword System.getenv('INGENIUM_KEYSTORE_PASSWORD') ?: 'ingenium-local-signing'

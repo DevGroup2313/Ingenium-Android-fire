@@ -32,3 +32,8 @@ ingenium_ios_project/Payload/
 # Python caches
 __pycache__/
 *.pyc
+
+# signing keys never live among this repository's files (signing/SIGNING.txt)
+signing/*.keystore
+signing/*.p12
+signing/*.jks
