@@ -19,8 +19,10 @@ on:
     branches: ['**']
     paths:
       - 'ingenium.html'
+      - 'carried-*.txt'
       - 'ingenium_ios_project/**'
       - 'tools/app_page.py'
+      - 'tools/carried.py'
       - 'tools/selftest/**'
   workflow_dispatch:
     inputs:
@@ -59,7 +61,7 @@ jobs:
           print("APP_ID=" + a["app_id"])
           EOF
           # the build number: the version, the day and this repository's run number
-          echo "INGENIUM_BUILD=8.33.$(date -u +%Y%m%d).${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "INGENIUM_BUILD=8.34.$(date -u +%Y%m%d).${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "INGENIUM_PLATFORM=iPhone and iPad" >> "$GITHUB_ENV"
           cat "$GITHUB_ENV"
 
