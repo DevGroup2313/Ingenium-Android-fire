@@ -142,11 +142,16 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build -quiet
           rm -rf Payload && mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Ingenium.app Payload/
-          zip -qry -1 "${APP_FILE}-iPhone-iPad-unsigned.ipa" Payload
+          # 8.57: the app without its built-in model is packed first, at the strongest setting (its pages and the files beside
+          # them shrink well); the model is then added at the light setting, as before, since its data barely shrinks. In 8.56
+          # the whole app came to 2,147,667,409 bytes, just over the 2 GiB the Releases page takes, and nothing was published.
           if [ -f Payload/Ingenium.app/Models/builtin.json ]; then
             # the same app without the built-in model, for anyone who wants that space back
-            cp "${APP_FILE}-iPhone-iPad-unsigned.ipa" "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa"
-            zip -q -d "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" 'Payload/Ingenium.app/Models/*'
+            zip -qry -9 "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" Payload -x 'Payload/Ingenium.app/Models/*'
+            cp "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" "${APP_FILE}-iPhone-iPad-unsigned.ipa"
+            zip -qry -1 "${APP_FILE}-iPhone-iPad-unsigned.ipa" Payload/Ingenium.app/Models
+          else
+            zip -qry -9 "${APP_FILE}-iPhone-iPad-unsigned.ipa" Payload
           fi
           ls -la ./*.ipa
 
@@ -154,8 +159,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -- "ingenium_ios_project/${APP_FILE}-iPhone-iPad-unsigned.ipa" "${APP_FILE}-iPhone-iPad-unsigned.ipa"
+          # 8.57: the app without the model goes first, so it is published even when the whole app cannot be; the whole app goes
+          # only while it is under the Releases page's limit of 2 GiB (2,147,483,648 bytes), kept 4 MB short of it
+          set --
           if [ -f "ingenium_ios_project/${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" ]; then
-            set -- "$@" "ingenium_ios_project/${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa"
+            set -- "ingenium_ios_project/${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa"
+          fi
+          FULL="ingenium_ios_project/${APP_FILE}-iPhone-iPad-unsigned.ipa"
+          SIZE=$(stat -f %z "$FULL" 2>/dev/null || stat -c %s "$FULL")
+          if [ "$SIZE" -lt 2143289344 ]; then
+            set -- "$@" "$FULL" "${APP_FILE}-iPhone-iPad-unsigned.ipa"
+          else
+            echo "::warning::The app with its built-in model is $SIZE bytes, too large for the Releases page (2 GiB). The app without the model is published; the whole app is not."
+            echo "The app with its built-in model ($SIZE bytes) is over the Releases page's 2 GiB limit and was not published." >> "$GITHUB_STEP_SUMMARY"
           fi
           bash tools/publish_release.sh "$@"
