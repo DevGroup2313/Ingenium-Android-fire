@@ -547,6 +547,13 @@ char * ie_generate(ie_model * m, const char * messages_json, const char * params
             in.chat_template_kwargs.clear();
             chat = common_chat_templates_apply(m->tmpls.get(), in);
         }
+#ifdef IE_CHAT_PARTS
+        // 8.67, the newer llama.cpp (b13581): the template's own parser comes ready made, and the thoughts are split as the
+        // template was applied (reasoning_format above); the start of the reply is read in tokens, as llama.cpp's server does
+        pp                   = common_chat_parser_params(chat);
+        pp.parser            = chat.parser;
+        pp.generation_prompt = common_chat_input_tokenize(llama_model_get_vocab(m->model), chat.generation_prompt);
+#else
         pp                      = common_chat_parser_params(chat);
         pp.reasoning_format     = COMMON_REASONING_FORMAT_DEEPSEEK;
         pp.reasoning_in_content = false;
@@ -554,6 +561,7 @@ char * ie_generate(ie_model * m, const char * messages_json, const char * params
         if (!chat.parser.empty()) {
             pp.parser.load(chat.parser);
         }
+#endif
     } catch (const std::exception & e) {
         set_err(err, err_len, "The conversation could not be prepared for this model: %s", e.what());
         return nullptr;
@@ -561,15 +569,50 @@ char * ie_generate(ie_model * m, const char * messages_json, const char * params
 
     if (prefill) {
         static const char * MARK = "\xE2\x81\xA3IngeniumPrefill\xE2\x81\xA3";  // U+2063 on both sides
+#ifdef IE_CHAT_PARTS
+        // the newer llama.cpp keeps the conversation in parts (the template's own text, and the person's words, marked):
+        // cut at the marker in whichever part holds it, and drop the parts after it
+        bool found = false;
+        for (size_t i = 0; i < chat.prompt.parts.size() && !found; i++) {
+            const size_t at = chat.prompt.parts[i].text.find(MARK);
+            if (at != std::string::npos) {
+                chat.prompt.parts[i].text.resize(at);
+                chat.prompt.parts.resize(i + 1);
+                found = true;
+            }
+        }
+        if (!found) {
+            set_err(err, err_len, "Reading ahead needs the marker where the person's words begin.");
+            return nullptr;
+        }
+#else
         const size_t        at   = chat.prompt.find(MARK);
         if (at == std::string::npos) {
             set_err(err, err_len, "Reading ahead needs the marker where the person's words begin.");
             return nullptr;
         }
         chat.prompt.resize(at);
+#endif
     }
     const llama_vocab *      vocab = llama_model_get_vocab(m->model);
+#ifdef IE_CHAT_PARTS
+    // as llama.cpp's server reads it: the start and end marks around the whole conversation (when the model asks for them),
+    // the template's own text with its control marks, and the person's words as plain words, so a control mark typed or
+    // pasted into a message is never read as one
+    std::vector<llama_token> toks;
+    if (llama_vocab_get_add_bos(vocab)) {
+        toks.push_back(llama_vocab_bos(vocab));
+    }
+    for (const auto & part : chat.prompt.parts) {
+        auto t = common_tokenize(vocab, part.text, /*add_special*/ false, /*parse_special*/ !part.is_input());
+        toks.insert(toks.end(), t.begin(), t.end());
+    }
+    if (llama_vocab_get_add_eos(vocab)) {
+        toks.push_back(llama_vocab_eos(vocab));
+    }
+#else
     std::vector<llama_token> toks  = common_tokenize(vocab, chat.prompt, /*add_special*/ true, /*parse_special*/ true);
+#endif
     const int                n_ctx = m->n_ctx;
     if ((int) toks.size() + 8 >= n_ctx) {
         set_err(err, err_len,
@@ -713,11 +756,18 @@ char * ie_generate(ie_model * m, const char * messages_json, const char * params
     }
 
     std::string     text;
+#ifdef IE_CHAT_PARTS
+    common_chat_input said;  // the reply so far with its tokens, as the newer llama.cpp's parser reads it
+#endif
     common_chat_msg shown;  // what has been handed to the caller so far
     auto            emit = [&](bool partial) {
         common_chat_msg now;
         try {
+#ifdef IE_CHAT_PARTS
+            now = common_chat_parse(said, partial, pp);
+#else
             now = common_chat_parse(text, partial, pp);
+#endif
         } catch (const std::exception &) {
             if (partial) {
                 return;
@@ -756,6 +806,9 @@ char * ie_generate(ie_model * m, const char * messages_json, const char * params
         }
         std::string piece = common_token_to_piece(vocab, id, keep_special.count(id) > 0);
         text += piece;
+#ifdef IE_CHAT_PARTS
+        said.append(piece, id);
+#endif
         n_gen++;
 
         bool hit = false;
@@ -767,6 +820,9 @@ char * ie_generate(ie_model * m, const char * messages_json, const char * params
             size_t pos  = text.find(s, from);
             if (pos != std::string::npos) {
                 text.resize(pos);
+#ifdef IE_CHAT_PARTS
+                said.truncate(pos);
+#endif
                 hit = true;
             }
         }
