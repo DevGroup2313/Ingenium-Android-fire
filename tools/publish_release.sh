@@ -116,6 +116,14 @@ if [ -n "$VFULL" ] && [ -n "${KEPT:-}" ]; then
       || { sleep 10; gh release view "$VTAG" > /dev/null 2>&1; } || echo "::warning::the release $VTAG could not be made"
   fi
   if gh release view "$VTAG" > /dev/null 2>&1; then
+    # 25 December 2026: this repository's two workflows (Fire and Android; iPhone and iPad) keep their files under the same version,
+    # and its page was named for whichever made it first (v8.87 "for iPhone and iPad" held the Fire and Android apps too); the
+    # other platform is now added to the name
+    NOWT="$(gh release view "$VTAG" --json name --jq .name 2>/dev/null || true)"
+    case "$NOWT" in
+      ""|*"$PLATFORM"*) ;;
+      *) gh release edit "$VTAG" --title "$NOWT, and for $PLATFORM" > /dev/null 2>&1 || echo "::warning::the name of $VTAG could not be changed" ;;
+    esac
     while IFS= read -r f; do
       [ -n "$f" ] || continue
       for i in 1 2 3; do gh release upload "$VTAG" "$f" --clobber && break; echo "upload to $VTAG, attempt $i failed"; sleep $((i * 15)); done
