@@ -61,7 +61,7 @@ jobs:
           print("APP_ID=" + a["app_id"])
           EOF
           # the build number: the version, the day and this repository's run number
-          echo "INGENIUM_BUILD=8.95.$(date -u +%Y%m%d).${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "INGENIUM_BUILD=8.96.$(date -u +%Y%m%d).${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "INGENIUM_PLATFORM=iPhone and iPad" >> "$GITHUB_ENV"
           cat "$GITHUB_ENV"
 
@@ -167,10 +167,13 @@ jobs:
           fi
           FULL="ingenium_ios_project/${APP_FILE}-iPhone-iPad-unsigned.ipa"
           SIZE=$(stat -f %z "$FULL" 2>/dev/null || stat -c %s "$FULL")
+          GONE=""
           if [ "$SIZE" -lt 2143289344 ]; then
             set -- "$@" "$FULL" "${APP_FILE}-iPhone-iPad-unsigned.ipa"
           else
+            # 8.96: the copy an earlier build left there is taken off, so it is never taken for this build
+            GONE="${APP_FILE}-iPhone-iPad-unsigned.ipa"
             echo "::warning::The app with its built-in model is $SIZE bytes, too large for the Releases page (2 GiB). The app without the model is published; the whole app is not."
             echo "The app with its built-in model ($SIZE bytes) is over the Releases page's 2 GiB limit and was not published." >> "$GITHUB_STEP_SUMMARY"
           fi
-          bash tools/publish_release.sh "$@"
+          OBSOLETE="$GONE" bash tools/publish_release.sh "$@"
