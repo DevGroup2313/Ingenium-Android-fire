@@ -25,9 +25,11 @@ iPad, are in INSTALL_MOBILE.md.
 
 The browser route (no install)
 ------------------------------
-ingenium.html in this folder is the whole application in one file, and it
-now carries its engine inside it. Open it in a browser and it runs models
-you choose, offline. On a tablet a browser is slower than the app, because
+ingenium.html in this folder is the application, and it carries its engine
+inside it. Open it in a browser and it runs models you choose, offline. Since
+version 8.34 the apps it carries are kept beside it, in carried-*.txt, and a
+browser opening the page as a file runs it without them; the apps built here
+carry the page whole. On a tablet a browser is slower than the app, because
 it can use only one processor core; the app above uses up to four.
 
 

@@ -13,7 +13,14 @@ if [ $# -lt 2 ] || [ $(($# % 2)) -ne 0 ]; then
 fi
 TAG="latest"
 APP="${APP_NAME:-Ingenium}"
-TITLE="$APP (latest build)"
+# 8.27: the phones' and tablets' workflows name their platform in INGENIUM_PLATFORM (the computers' pass it as the first argument); without
+# this line the step that keeps each version (set -u) stopped here after the files were published, and the run was marked failed
+PLATFORM="${PLATFORM:-${INGENIUM_PLATFORM:-this device}}"
+# 28 December 2026: its name carries the version and the day of this build, so the newest build is seen as the newest at once.
+_VF="${INGENIUM_VERSION:-${INGENIUM_BUILD:-}}"
+_V=""; [ -z "$_VF" ] || _V=" $(printf '%s' "$_VF" | cut -d. -f1-2)"
+_DAY="$(( 10#$(date -u +%d) )) $(LC_ALL=C date -u +%B) $(date -u +%Y)"
+TITLE="$APP$_V (latest build, $_DAY)"
 NOTES_FILE="$RUNNER_TEMP/notes.md"
 # 6.8: every branch publishes to this one release, so a build never replaces a newer one of the same platform: an older
 # branch's build (its version is lower) is kept with its own run only. (The Forge's Fire APK was replaced so, 25 October 2026.)
@@ -28,7 +35,8 @@ fi
 
 # move the tag to this build, then make sure the release exists
 git tag -f "$TAG" "$GITHUB_SHA"
-if ! git push -f origin "refs/tags/$TAG"; then
+pushed=0; for i in 1 2 3; do if git push -f origin "refs/tags/$TAG"; then pushed=1; break; fi; sleep $((i * 10)); done   # 7.40: tried again
+if [ "$pushed" != 1 ]; then
   echo "(the tag could not be moved, so the release stays where it is; the files are still replaced)"
   git tag -d "$TAG" > /dev/null 2>&1 || true
 fi
@@ -38,7 +46,14 @@ if ! gh release view "$TAG" > /dev/null 2>&1; then
     || { echo "::error::the release '$TAG' could not be made"; exit 1; }
 fi
 echo "### Published to Releases" >> "$GITHUB_STEP_SUMMARY"
+# R74, as the computers' copy has it (28 December 2026 here): files this build no longer makes (OBSOLETE, names separated by spaces) are
+# taken off the release, so an old copy is never mistaken for a new one. The iPhone app with its model inside passed the 2 GB the
+# Releases page takes in 8.56; from then on its copy of 18 December stayed on the page, marked Start here, beside the new builds.
+for gone in ${OBSOLETE:-}; do
+  if gh release delete-asset "$TAG" "$gone" -y > /dev/null 2>&1; then echo "* Removed the retired file $gone" >> "$GITHUB_STEP_SUMMARY"; fi
+done
 THIS_RUN=""
+KEPT=""
 while [ $# -gt 0 ]; do
   FILE="$1"; NAME="$2"; shift 2
   cp "$FILE" "$RUNNER_TEMP/$NAME"
@@ -48,6 +63,7 @@ while [ $# -gt 0 ]; do
     echo "upload attempt $i failed; trying again"; sleep $((i * 20))
   done
   [ "$ok" = 1 ] || { echo "::error::$NAME could not be uploaded"; exit 1; }
+  KEPT="$KEPT$FILE"$'\n'
   THIS_RUN="$THIS_RUN$NAME"$'\n'
   URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/${NAME}"
   echo "Published: $URL"
@@ -62,6 +78,7 @@ if [ -n "${INGENIUM_BUILD:-}" ]; then
 fi
 # the description lists every file the release now holds (this build's and the other workflow's)
 ALL="$( (gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true; printf '%s' "$THIS_RUN") | sed '/^$/d' | sort -u)"
+FULL_IPA=0; grep -q -- "-iPhone-iPad-unsigned\.ipa$" <<< "$ALL" && FULL_IPA=1
 {
   echo "$APP, built from \`${GITHUB_SHA:0:7}\` on branch \`${GITHUB_REF_NAME}\`."
   echo
@@ -76,9 +93,9 @@ ALL="$( (gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null 
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     case "$n" in
-      *-Android-Fire-no-model.apk) echo "| $n | The same Android app without the built-in model | Optional. Install it over the full app to free the built-in model's space; the models you added stay. |" ;;
+      *-Android-Fire-no-model.apk) echo "| $n | The same Android app without the built-in models (57 MB) | If the full app will not install (it needs about 3 GB free on the tablet's own storage while installing), install this one, open the Models page and tap Install both: the same two models come into the app, checked by fingerprint. Over the full app, it frees the built-in models' space; the models you added stay. |" ;;
       *-Android-Fire.apk) echo "| **$n** | Fire tablets and Android phones and tablets | Open it on the tablet and tap Install (allow \"Apps from Unknown Sources\" once). |" ;;
-      *-iPhone-iPad-no-model-unsigned.ipa) echo "| $n | The same iPhone and iPad app without the built-in model | Optional. Install it with the same tool and Apple ID, over the full app. |" ;;
+      *-iPhone-iPad-no-model-unsigned.ipa) if [ "$FULL_IPA" = 1 ]; then echo "| $n | The same iPhone and iPad app without the built-in model | Optional. Install it with the same tool and Apple ID, over the full app. |"; else echo "| **$n** | **Start here** for iPhone and iPad: the app without its built-in model (with the model inside, it is over the 2 GB this page takes) | Install from a computer with Sideloadly or AltStore, signing in with your Apple ID. Then open the Models page and install the two models there. |"; fi ;;
       *-iPhone-iPad-unsigned.ipa) echo "| **$n** | iPhone and iPad | Install from a computer with Sideloadly or AltStore, signing in with your Apple ID. |" ;;
       *) echo "| $n | | |" ;;
     esac
@@ -86,4 +103,64 @@ ALL="$( (gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null 
   echo
   echo "Each app works with no connection. The full steps are in INSTALL_MOBILE.md in the repository."
 } > "$NOTES_FILE"
-gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE" --latest
+# 7.40: GitHub's network can drop for a moment (7.39's Intel job: "Could not resolve host: github.com", then an i/o timeout on this
+# last call, after both files were uploaded). Tried again with a pause; if it still fails, the files are published and only the notes
+# wait for the next build, so the build is not marked failed for it.
+ok=0
+for i in 1 2 3 4; do
+  if gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE" --latest; then ok=1; break; fi
+  echo "the release notes could not be written (attempt $i); trying again"; sleep $((i * 15))
+done
+[ "$ok" = 1 ] || echo "::warning::The files are published, but the release notes could not be updated (GitHub did not answer). The next build writes them."
+
+# 28 December 2026: the owner could not find the newest builds on GitHub ("the Ingenium new builds are still not on GitHub"). GitHub
+# shows a release under the day it was first published: this one read 13 October for ten weeks, on the Releases page and on the
+# repository's front page, while its files were replaced at every build. The first build of each day publishes it again (a draft for a
+# moment, then published and marked the latest, as before), so the day shown is the newest build's. The links to its files
+# (releases/download/latest/...) stay the same; for that moment they answer "not found".
+RID="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .id 2>/dev/null || true)"
+PUB="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq .published_at 2>/dev/null || true)"
+if [ -n "$RID" ] && [ "${PUB:0:10}" != "$(date -u +%Y-%m-%d)" ]; then
+  if gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RID" -F draft=true > /dev/null 2>&1; then
+    back=0
+    for i in 1 2 3 4 5 6; do
+      if gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RID" -F draft=false -f make_latest=true > /dev/null 2>&1; then back=1; break; fi
+      echo "the release could not be published again (attempt $i); trying again"; sleep $((i * 5))
+    done
+    if [ "$back" = 1 ]; then
+      echo "* The release \"$TITLE\" is shown under today's date" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    else
+      echo "::error::The release '$TAG' was left as a draft: on the Releases page, open it and press Publish release"; exit 1
+    fi
+  fi
+fi
+
+# 1 December 2026: each build is also kept under its own version. The one release "(latest build)" was the only one, and every build
+# replaced its files, so an older build could no longer be had: installing "3.11" or "8.21" again gave the newest build. Now each version
+# has a release of its own (tagged v<version>, such as v3.13), its files kept; it is never marked the latest, so the links to the latest
+# build stay as they are.
+VFULL="${INGENIUM_VERSION:-${INGENIUM_BUILD:-}}"
+if [ -n "$VFULL" ] && [ -n "${KEPT:-}" ]; then
+  VER="$(printf '%s' "$VFULL" | cut -d. -f1-2)"
+  VTAG="v$VER"
+  if ! gh release view "$VTAG" > /dev/null 2>&1; then
+    gh release create "$VTAG" --target "$GITHUB_SHA" --title "$APP $VER for $PLATFORM" --latest=false \
+      --notes "$APP $VER for $PLATFORM, built from \`${GITHUB_SHA:0:7}\`. These files stay here: install them to have $VER again. The newest build is always under \"$APP for $PLATFORM (latest build)\"." \
+      || { sleep 10; gh release view "$VTAG" > /dev/null 2>&1; } || echo "::warning::the release $VTAG could not be made"
+  fi
+  if gh release view "$VTAG" > /dev/null 2>&1; then
+    # 25 December 2026: this repository's two workflows (Fire and Android; iPhone and iPad) keep their files under the same version,
+    # and its page was named for whichever made it first (v8.87 "for iPhone and iPad" held the Fire and Android apps too); the
+    # other platform is now added to the name
+    NOWT="$(gh release view "$VTAG" --json name --jq .name 2>/dev/null || true)"
+    case "$NOWT" in
+      ""|*"$PLATFORM"*) ;;
+      *) gh release edit "$VTAG" --title "$NOWT, and for $PLATFORM" > /dev/null 2>&1 || echo "::warning::the name of $VTAG could not be changed" ;;
+    esac
+    while IFS= read -r f; do
+      [ -n "$f" ] || continue
+      for i in 1 2 3; do gh release upload "$VTAG" "$f" --clobber && break; echo "upload to $VTAG, attempt $i failed"; sleep $((i * 15)); done
+    done <<< "$KEPT"
+    echo "* Kept as version $VER: https://github.com/${GITHUB_REPOSITORY}/releases/tag/$VTAG" >> "$GITHUB_STEP_SUMMARY"
+  fi
+fi

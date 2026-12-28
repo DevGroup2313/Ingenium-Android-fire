@@ -19,8 +19,11 @@ on:
     branches: ['**']
     paths:
       - 'ingenium.html'
+      - 'carried-*.txt'
       - 'ingenium_ios_project/**'
       - 'tools/app_page.py'
+      - 'tools/carried.py'
+      - 'tools/selftest/**'
   workflow_dispatch:
     inputs:
       screens:
@@ -45,7 +48,7 @@ jobs:
     timeout-minutes: 120
     steps:
       - name: Get the project
-        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0, runs on Node.js 24
+        uses: actions/checkout@v5
 
       - name: Read who the app is (app.json)
         run: |
@@ -58,7 +61,7 @@ jobs:
           print("APP_ID=" + a["app_id"])
           EOF
           # the build number: the version, the day and this repository's run number
-          echo "INGENIUM_BUILD=6.9.3.$(date -u +%Y%m%d).${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "INGENIUM_BUILD=8.96.$(date -u +%Y%m%d).${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "INGENIUM_PLATFORM=iPhone and iPad" >> "$GITHUB_ENV"
           cat "$GITHUB_ENV"
 
@@ -68,12 +71,19 @@ jobs:
           brew install xcodegen
           df -h /
 
+      # 7.64: the app's own check of its copy (SelfCore.swift), held to the same cases as the Fire app's (tools/selftest)
+      - name: The app's check of its own copy, against its cases (7.64)
+        run: |
+          swiftc -O -o "$RUNNER_TEMP/selftest" ingenium_ios_project/Ingenium/SelfCore.swift tools/selftest/main.swift
+          "$RUNNER_TEMP/selftest" tools/selftest/vectors | tee -a "$GITHUB_STEP_SUMMARY"
+          test "${PIPESTATUS[0]}" -eq 0
+
       - name: Get llama.cpp ${{ env.LLAMA_TAG }}
         run: git clone --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp third_party/llama.cpp
 
       - name: Keep the built engine between builds
         id: engine-cache
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0, runs on Node.js 24
+        uses: actions/cache@v5
         with:
           path: ingenium_ios_project/engine/IngeniumEngine.xcframework
           key: ios-engine-${{ env.LLAMA_TAG }}-${{ hashFiles('native/**', 'ingenium_ios_project/engine/**') }}
@@ -84,7 +94,7 @@ jobs:
         run: bash ingenium_ios_project/engine/build_engine.sh third_party/llama.cpp
 
       - name: Keep the downloaded models between builds
-        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25  # v5.1.0, runs on Node.js 24
+        uses: actions/cache@v5
         with:
           path: ~/.cache/ingenium-models
           key: models-ios-${{ hashFiles('mobile_models.json') }}
@@ -118,7 +128,7 @@ jobs:
       - name: Keep the pictures with this run
         if: inputs.screens || contains(github.event.head_commit.message, '[screens]')
         continue-on-error: true
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f  # v6.0.0, runs on Node.js 24
+        uses: actions/upload-artifact@v6
         with:
           name: ios-screens
           path: ${{ runner.temp }}/screens/*.jpg
@@ -132,11 +142,16 @@ jobs:
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build -quiet
           rm -rf Payload && mkdir Payload
           cp -R build/Build/Products/Release-iphoneos/Ingenium.app Payload/
-          zip -qry -1 "${APP_FILE}-iPhone-iPad-unsigned.ipa" Payload
+          # 8.57: the app without its built-in model is packed first, at the strongest setting (its pages and the files beside
+          # them shrink well); the model is then added at the light setting, as before, since its data barely shrinks. In 8.56
+          # the whole app came to 2,147,667,409 bytes, just over the 2 GiB the Releases page takes, and nothing was published.
           if [ -f Payload/Ingenium.app/Models/builtin.json ]; then
             # the same app without the built-in model, for anyone who wants that space back
-            cp "${APP_FILE}-iPhone-iPad-unsigned.ipa" "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa"
-            zip -q -d "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" 'Payload/Ingenium.app/Models/*'
+            zip -qry -9 "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" Payload -x 'Payload/Ingenium.app/Models/*'
+            cp "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" "${APP_FILE}-iPhone-iPad-unsigned.ipa"
+            zip -qry -1 "${APP_FILE}-iPhone-iPad-unsigned.ipa" Payload/Ingenium.app/Models
+          else
+            zip -qry -9 "${APP_FILE}-iPhone-iPad-unsigned.ipa" Payload
           fi
           ls -la ./*.ipa
 
@@ -144,8 +159,21 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -- "ingenium_ios_project/${APP_FILE}-iPhone-iPad-unsigned.ipa" "${APP_FILE}-iPhone-iPad-unsigned.ipa"
+          # 8.57: the app without the model goes first, so it is published even when the whole app cannot be; the whole app goes
+          # only while it is under the Releases page's limit of 2 GiB (2,147,483,648 bytes), kept 4 MB short of it
+          set --
           if [ -f "ingenium_ios_project/${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" ]; then
-            set -- "$@" "ingenium_ios_project/${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa"
+            set -- "ingenium_ios_project/${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa" "${APP_FILE}-iPhone-iPad-no-model-unsigned.ipa"
           fi
-          bash tools/publish_release.sh "$@"
+          FULL="ingenium_ios_project/${APP_FILE}-iPhone-iPad-unsigned.ipa"
+          SIZE=$(stat -f %z "$FULL" 2>/dev/null || stat -c %s "$FULL")
+          GONE=""
+          if [ "$SIZE" -lt 2143289344 ]; then
+            set -- "$@" "$FULL" "${APP_FILE}-iPhone-iPad-unsigned.ipa"
+          else
+            # 8.96: the copy an earlier build left there is taken off, so it is never taken for this build
+            GONE="${APP_FILE}-iPhone-iPad-unsigned.ipa"
+            echo "::warning::The app with its built-in model is $SIZE bytes, too large for the Releases page (2 GiB). The app without the model is published; the whole app is not."
+            echo "The app with its built-in model ($SIZE bytes) is over the Releases page's 2 GiB limit and was not published." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          OBSOLETE="$GONE" bash tools/publish_release.sh "$@"

@@ -12,6 +12,11 @@
 # address, and the page fetches each the first time it is used. So the app's web view
 # reads about 13 MB when it starts, not about 62 MB.
 #
+# Ingenium 8.34: the page in the repository keeps the apps it carries in files beside it
+# (carried-*.txt). The copy is made from the page whole again (tools/carried.py puts each
+# file back in its place, checked first by its length and fingerprint), so the apps carry
+# what they carried before.
+#
 # --build stamps the build number into the copy (<meta name="ingenium-build">),
 # so the app shows which build it is in About, on the welcome card and in the
 # footer. The cloud builds pass it; a copy made without it shows the page's date.
@@ -29,6 +34,13 @@ if "--build" in args:
         raise SystemExit("--build takes letters, digits, dots and dashes, for example 2.1.20261002.7")
 src, dst = args[0], args[1]
 html = open(src, encoding="utf-8").read()
+if ' data-side="' in html:
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import carried as _carried
+    _n = len(_carried.names(html))
+    if _n:
+        html = _carried.whole(html, os.path.dirname(os.path.abspath(src)))
+        print("the page made whole again from the %d files beside it" % _n)
 # the engine's blocks wherever they are, at the end of the page too (Ingenium 6.8.1 carries its larger blocks there)
 out, n = re.subn(r'\n?<script id="(?:ing-tail:)?ingenium-engine-(?:js|wasm|compat-worker|compat-wasm)"[^>]*>[\s\S]*?</script>', "", html)
 # the kit store (Ingenium's builder) is for computers; the apps leave it out too

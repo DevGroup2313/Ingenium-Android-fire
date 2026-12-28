@@ -32,4 +32,10 @@ add_subdirectory(${LLAMA_DIR} llama EXCLUDE_FROM_ALL)
 add_library(ingenium_engine STATIC ${IE_NATIVE_DIR}/ingenium_engine.cpp)
 target_include_directories(ingenium_engine PUBLIC ${IE_NATIVE_DIR})
 target_compile_definitions(ingenium_engine PRIVATE IE_LLAMA_TAG="${IE_LLAMA_TAG}")
+# 8.67: the newer llama.cpp (b13581 and later) prepares a conversation in marked parts (the template's own
+# text, and the person's words); the engine reads it that way only when the llama.cpp tree it is built with has them
+file(STRINGS "${LLAMA_DIR}/common/chat.h" IE_CHAT_PARTS_FOUND REGEX "struct common_chat_prompt_part")
+if(IE_CHAT_PARTS_FOUND)
+    target_compile_definitions(ingenium_engine PRIVATE IE_CHAT_PARTS=1)
+endif()
 target_link_libraries(ingenium_engine PRIVATE llama-common llama)
