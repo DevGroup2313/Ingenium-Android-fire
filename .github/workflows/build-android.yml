@@ -230,6 +230,16 @@ jobs:
           disable-animations: true
           script: bash ingenium_android_project/emulator_selftest.sh ingenium_android_project/app/build/outputs/apk/release/ingenium.apk ingenium_android_project/app/build/outputs/apk/release/ingenium-no-model.apk
 
+      # 29 December 2026, the owner's standing rule: every app downloads the same way, so each build's page keeps the app under Artifacts
+      - name: Keep the app with this build (under Artifacts on this page, as the owner's other apps keep theirs)
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2, runs on Node.js 24
+        with:
+          name: ingenium-fire-tablet
+          path: ingenium_android_project/app/build/outputs/apk/release/ingenium.apk
+          if-no-files-found: warn
+          compression-level: 0
+
       - name: Publish to the Releases page
         env:
           GH_TOKEN: ${{ github.token }}
@@ -241,3 +251,9 @@ jobs:
             set -- "$@" "$OUT/ingenium-no-model.apk" "${APP_FILE}-Android-Fire-no-model.apk"
           fi
           bash tools/publish_release.sh "$@"
+
+      - name: Say where to download it
+        shell: bash
+        run: |
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Download:** [the Releases page](https://github.com/${GITHUB_REPOSITORY}/releases/latest) · or **ingenium-fire-tablet** under Artifacts on this page" >> "$GITHUB_STEP_SUMMARY"
