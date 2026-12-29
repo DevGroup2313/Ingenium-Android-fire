@@ -20,7 +20,9 @@ PLATFORM="${PLATFORM:-${INGENIUM_PLATFORM:-this device}}"
 _VF="${INGENIUM_VERSION:-${INGENIUM_BUILD:-}}"
 _V=""; [ -z "$_VF" ] || _V=" $(printf '%s' "$_VF" | cut -d. -f1-2)"
 _DAY="$(( 10#$(date -u +%d) )) $(LC_ALL=C date -u +%B) $(date -u +%Y)"
-TITLE="$APP$_V (latest build, $_DAY)"
+# 29 December 2026 (her rule: the newest build of each device is named "<App> <version> for <device> (<date>)"): the name says
+# which device this build is for; once both workflows have published, it names both (below, before the notes are written).
+TITLE="$APP$_V for $PLATFORM (latest build, $_DAY)"
 NOTES_FILE="$RUNNER_TEMP/notes.md"
 # 6.8: every branch publishes to this one release, so a build never replaces a newer one of the same platform: an older
 # branch's build (its version is lower) is kept with its own run only. (The Forge's Fire APK was replaced so, 25 October 2026.)
@@ -76,6 +78,17 @@ BUILDS="$(printf '%s\n' "$PREV" | grep '^\* Build ' | grep -v -F "(${INGENIUM_PL
 if [ -n "${INGENIUM_BUILD:-}" ]; then
   BUILDS="$(printf '%s\n%s\n' "$BUILDS" "* Build **${INGENIUM_BUILD}** (${INGENIUM_PLATFORM:-?}), from \`${GITHUB_SHA:0:7}\`" | sed '/^$/d' | sort)"
 fi
+# 29 December 2026: the release holds the build of each workflow (Fire and Android, iPhone and iPad), so its name gives each device
+# with its own build's version, this build's first: "Ingenium 9.06 for Fire and Android, and for iPhone and iPad (latest build, ...)",
+# or "..., and 9.05 for iPhone and iPad" while the other device's newest build is older. Until 9.05 it named no device.
+_T="$APP$_V for $PLATFORM"
+while IFS= read -r b; do
+  bp="$(printf '%s' "$b" | sed -n 's/^\* Build \*\*[^*]*\*\* (\([^)]*\)).*/\1/p')"
+  bv="$(printf '%s' "$b" | sed -n 's/^\* Build \*\*\([^*]*\)\*\*.*/\1/p' | cut -d. -f1-2)"
+  [ -n "$bp" ] && [ "$bp" != "$PLATFORM" ] && [ "$bp" != "?" ] || continue
+  if [ " $bv" = "$_V" ] || [ -z "$bv" ]; then _T="$_T, and for $bp"; else _T="$_T, and $bv for $bp"; fi
+done <<< "$BUILDS"
+TITLE="$_T (latest build, $_DAY)"
 # the description lists every file the release now holds (this build's and the other workflow's)
 ALL="$( (gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true; printf '%s' "$THIS_RUN") | sed '/^$/d' | sort -u)"
 FULL_IPA=0; grep -q -- "-iPhone-iPad-unsigned\.ipa$" <<< "$ALL" && FULL_IPA=1
