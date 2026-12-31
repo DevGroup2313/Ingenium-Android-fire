@@ -31,6 +31,17 @@ the Releases page takes, so it is no longer published.
 
 [Every file of the newest build](https://github.com/DevGroup2313/Ingenium-Android-fire/releases/tag/latest) is on its page.
 
+### The Full, Gift and Demo editions
+
+Each edition is an app of its own, on the same Releases page, made from the same build, without the
+built-in models: install it as above, then open its Models page and install the models there.
+
+| Edition | Fire tablets and Android | iPhone and iPad |
+| --- | --- | --- |
+| **Ingenium Full**, the full edition: Ingenium itself, so it replaces the master edition and keeps its work | [Ingenium-Full-Android-Fire.apk](https://github.com/DevGroup2313/Ingenium-Android-fire/releases/download/latest/Ingenium-Full-Android-Fire.apk) | [Ingenium-Full-iPhone-iPad-unsigned.ipa](https://github.com/DevGroup2313/Ingenium-Android-fire/releases/download/latest/Ingenium-Full-iPhone-iPad-unsigned.ipa) |
+| **Ingenium Gift**, the edition for friends and family: an app of its own, with its own data | [Ingenium-Gift-Android-Fire.apk](https://github.com/DevGroup2313/Ingenium-Android-fire/releases/download/latest/Ingenium-Gift-Android-Fire.apk) | [Ingenium-Gift-iPhone-iPad-unsigned.ipa](https://github.com/DevGroup2313/Ingenium-Android-fire/releases/download/latest/Ingenium-Gift-iPhone-iPad-unsigned.ipa) |
+| **Ingenium Demo**, the demonstration edition: an app of its own, with its own data | [Ingenium-Demo-Android-Fire.apk](https://github.com/DevGroup2313/Ingenium-Android-fire/releases/download/latest/Ingenium-Demo-Android-Fire.apk) | [Ingenium-Demo-iPhone-iPad-unsigned.ipa](https://github.com/DevGroup2313/Ingenium-Android-fire/releases/download/latest/Ingenium-Demo-iPhone-iPad-unsigned.ipa) |
+
 ## More
 
 README_FIRE.txt and INSTALL_MOBILE.md tell the rest.

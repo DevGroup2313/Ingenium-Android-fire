@@ -24,6 +24,8 @@ on:
       - 'tools/app_page.py'
       - 'tools/carried.py'
       - 'tools/selftest/**'
+      - 'tools/get_editions.py'
+      - '.github/workflows/build-ios.yml'
   workflow_dispatch:
     inputs:
       screens:
@@ -61,7 +63,7 @@ jobs:
           print("APP_ID=" + a["app_id"])
           EOF
           # the build number: the version, the day and this repository's run number
-          echo "INGENIUM_BUILD=9.11.$(date -u +%Y%m%d).${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "INGENIUM_BUILD=9.12.$(date -u +%Y%m%d).${{ github.run_number }}" >> "$GITHUB_ENV"
           echo "INGENIUM_PLATFORM=iPhone and iPad" >> "$GITHUB_ENV"
           cat "$GITHUB_ENV"
 
@@ -155,6 +157,85 @@ jobs:
           fi
           ls -la ./*.ipa
 
+      # 9.12: the Full, Gift and Demo editions as iPhone and iPad apps of their own, as Windows has had them since 7.45 and 8.11. Her
+      # words (30 December 2026): "I want Ingenium's Full, Gift adn Demo editions to be made for all of my devices and not just the
+      # Windows laptop." Each is this same app around that edition's page (the Mac mini repository's editions/, checked against the
+      # fingerprints its README lists, by tools/get_editions.py), as on Windows:
+      #   Ingenium Full is Ingenium itself (the same bundle id), so installed with the same tool and Apple ID it replaces the master
+      #   edition and keeps its work; Ingenium Gift and Ingenium Demo have ids of their own (.gift, .demo), so each keeps its own data.
+      # Each is the app without the built-in model (it installs its models from its Models page, as the copy without the model does).
+      # Ingenium's own files are put back as they were, and a missing or unproven edition is said and never holds Ingenium's own
+      # app back.
+      - name: The Full, Gift and Demo editions' pages (from the Mac mini repository, checked)
+        id: editions
+        if: env.APP_ID == 'com.yannieforest.ingenium'
+        continue-on-error: true
+        run: python3 tools/get_editions.py "$RUNNER_TEMP/editions" "${{ github.ref_name }}"
+
+      - name: When the editions are not ready, say so
+        if: env.APP_ID == 'com.yannieforest.ingenium' && steps.editions.outcome != 'success'
+        run: |
+          echo "::warning::The Full, Gift and Demo editions of this version are not in the Mac mini repository yet: Ingenium's own app is published, and the editions' apps on the release stay as they were"
+          echo "### The Full, Gift and Demo editions were not built this time" >> "$GITHUB_STEP_SUMMARY"
+          echo "The Mac mini repository has no checked editions of this version yet, so only Ingenium's own app is published." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build Ingenium Full, Ingenium Gift and Ingenium Demo for iPhone and iPad (unsigned)
+        id: edapps
+        if: env.APP_ID == 'com.yannieforest.ingenium' && steps.editions.outcome == 'success'
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          P=ingenium_ios_project
+          H="$RUNNER_TEMP/ed-hold"; rm -rf "$H"; mkdir -p "$H/page" "$RUNNER_TEMP/eds"
+          # Ingenium's own identity and page, kept aside and put back whatever happens below
+          cp app.json "$H/app.json"; cp "$P/project.yml" "$H/project.yml"; cp "$P/Ingenium/Info.plist" "$H/Info.plist"
+          for f in "$P/Ingenium/ingenium.html" "$P/Ingenium"/carried-*.txt; do if [ -f "$f" ]; then cp "$f" "$H/page/"; fi; done
+          restore() {
+            cp "$H/app.json" app.json; cp "$H/project.yml" "$P/project.yml"; cp "$H/Info.plist" "$P/Ingenium/Info.plist"
+            rm -f "$P/Ingenium"/carried-*.txt; cp "$H/page"/* "$P/Ingenium/"
+          }
+          trap restore EXIT
+          echo "### The Full, Gift and Demo editions, each an app of its own" >> "$GITHUB_STEP_SUMMARY"
+          for row in "full $APP_ID Ingenium-Full" "gift $APP_ID.gift Ingenium-Gift" "demo $APP_ID.demo Ingenium-Demo"; do
+            read -r K EID PUB <<< "$row"
+            python3 - app.json "$APP_NAME" "$EID" <<'PY'
+          import json, sys
+          p, name, eid = sys.argv[1:]
+          c = json.load(open(p, encoding="utf-8"))
+          c.update({"name": name, "app_id": eid})
+          json.dump(c, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          PY
+            rm -f "$P/Ingenium"/carried-*.txt
+            python3 tools/app_page.py "$RUNNER_TEMP/editions/ingenium_$K.html" "$P/Ingenium/ingenium.html" --build "$INGENIUM_BUILD"
+            python3 tools/apply_app_config.py
+            if ! ( cd "$P" && xcodegen generate && xcodebuild -project Ingenium.xcodeproj -scheme Ingenium -configuration Release \
+                     -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+                     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build -quiet ) > "$RUNNER_TEMP/ed-$K.log" 2>&1; then
+              tail -60 "$RUNNER_TEMP/ed-$K.log"; echo "::error::$PUB could not be built"; exit 1
+            fi
+            A="$P/build/Build/Products/Release-iphoneos/Ingenium.app"
+            GOT_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$A/Info.plist")"
+            [ "$GOT_ID" = "$EID" ] || { echo "::error::$PUB has the id $GOT_ID, not $EID"; exit 1; }
+            GOT_NAME="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$A/Info.plist")"
+            [ "$GOT_NAME" = "$APP_NAME" ] || { echo "::error::$PUB is named $GOT_NAME, not $APP_NAME"; exit 1; }
+            IN_APP="$(find "$A" -maxdepth 2 -name ingenium.html | head -1)"
+            [ -n "$IN_APP" ] && cmp -s "$IN_APP" "$P/Ingenium/ingenium.html" || { echo "::error::$PUB does not carry its edition's page"; exit 1; }
+            W="$RUNNER_TEMP/ed-pay-$K"; rm -rf "$W"; mkdir -p "$W/Payload"
+            cp -R "$A" "$W/Payload/"
+            ( cd "$W" && zip -qry -9 "$RUNNER_TEMP/eds/$PUB-iPhone-iPad-unsigned.ipa" Payload -x 'Payload/Ingenium.app/Models/*' )
+            rm -rf "$W"
+            F="$RUNNER_TEMP/eds/$PUB-iPhone-iPad-unsigned.ipa"
+            if unzip -l "$F" | grep -q "Ingenium.app/Models/builtin.json"; then echo "::error::$PUB carries the built-in model"; exit 1; fi
+            SHA="$(shasum -a 256 "$P/Ingenium/ingenium.html" | cut -d' ' -f1)"
+            echo "* $PUB-iPhone-iPad-unsigned.ipa: $(( ($(stat -f%z "$F") + 524288) / 1048576 )) MB; id $EID; its page's fingerprint (SHA-256) $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: When an edition could not be built, say so
+        if: steps.edapps.outcome == 'failure'
+        run: |
+          echo "::warning::Not every edition's app could be built: Ingenium's own app is published, and the editions made before the failure with it"
+          echo "* **Not every edition's app could be built this time** (see the step above); Ingenium's own app is published." >> "$GITHUB_STEP_SUMMARY"
+
       # 29 December 2026, the owner's standing rule: every app downloads the same way, so each build's page keeps the app under Artifacts
       - name: Keep the app with this build (under Artifacts on this page, as the owner's other apps keep theirs)
         continue-on-error: true
@@ -163,6 +244,36 @@ jobs:
           name: ingenium-iphone-ipad
           path: ingenium_ios_project/${{ env.APP_FILE }}-iPhone-iPad-no-model-unsigned.ipa
           if-no-files-found: warn
+          compression-level: 0
+
+      - name: Keep Ingenium Full with this build (under Artifacts)
+        if: steps.edapps.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2, runs on Node.js 24
+        with:
+          name: ingenium-full-iphone-ipad
+          path: ${{ runner.temp }}/eds/Ingenium-Full-iPhone-iPad-unsigned.ipa
+          if-no-files-found: ignore
+          compression-level: 0
+
+      - name: Keep Ingenium Gift with this build (under Artifacts)
+        if: steps.edapps.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2, runs on Node.js 24
+        with:
+          name: ingenium-gift-iphone-ipad
+          path: ${{ runner.temp }}/eds/Ingenium-Gift-iPhone-iPad-unsigned.ipa
+          if-no-files-found: ignore
+          compression-level: 0
+
+      - name: Keep Ingenium Demo with this build (under Artifacts)
+        if: steps.edapps.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2, runs on Node.js 24
+        with:
+          name: ingenium-demo-iphone-ipad
+          path: ${{ runner.temp }}/eds/Ingenium-Demo-iPhone-iPad-unsigned.ipa
+          if-no-files-found: ignore
           compression-level: 0
 
       - name: Publish to the Releases page
@@ -186,6 +297,11 @@ jobs:
             echo "::warning::The app with its built-in model is $SIZE bytes, too large for the Releases page (2 GiB). The app without the model is published; the whole app is not."
             echo "The app with its built-in model ($SIZE bytes) is over the Releases page's 2 GiB limit and was not published." >> "$GITHUB_STEP_SUMMARY"
           fi
+          # 9.12: the Full, Gift and Demo editions, each an app of its own, beside Ingenium's own (made above, in Ingenium's own build only)
+          for e in Full Gift Demo; do
+            F="$RUNNER_TEMP/eds/Ingenium-$e-iPhone-iPad-unsigned.ipa"
+            if [ -f "$F" ]; then set -- "$@" "$F" "Ingenium-$e-iPhone-iPad-unsigned.ipa"; fi
+          done
           OBSOLETE="$GONE" bash tools/publish_release.sh "$@"
 
       - name: Say where to download it
