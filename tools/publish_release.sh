@@ -91,7 +91,10 @@ done <<< "$BUILDS"
 TITLE="$_T (latest build, $_DAY)"
 # the description lists every file the release now holds (this build's and the other workflow's)
 ALL="$( (gh release view "$TAG" --json assets --jq '.assets[].name' 2>/dev/null || true; printf '%s' "$THIS_RUN") | sed '/^$/d' | sort -u)"
-FULL_IPA=0; grep -q -- "-iPhone-iPad-unsigned\.ipa$" <<< "$ALL" && FULL_IPA=1
+# 9.12: the Full, Gift and Demo editions' files come after Ingenium's own, so the files to start with stay at the top
+ALL="$(printf '%s\n' "$ALL" | grep -v -E -- '-(Full|Gift|Demo)-' || true; printf '%s\n' "$ALL" | grep -E -- '-(Full|Gift|Demo)-' || true)"
+# 9.12: Ingenium's own whole app only, not an edition's (Ingenium-Full-iPhone-iPad-unsigned.ipa ends the same way)
+FULL_IPA=0; grep -q -E -- "^[A-Za-z0-9._]+-iPhone-iPad-unsigned\.ipa$" <<< "$(grep -v -E -- '-(Full|Gift|Demo)-' <<< "$ALL" || true)" && FULL_IPA=1
 {
   echo "$APP, built from \`${GITHUB_SHA:0:7}\` on branch \`${GITHUB_REF_NAME}\`."
   echo
@@ -106,6 +109,14 @@ FULL_IPA=0; grep -q -- "-iPhone-iPad-unsigned\.ipa$" <<< "$ALL" && FULL_IPA=1
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     case "$n" in
+      # 9.12: the Full, Gift and Demo editions, each an app of its own (her words, 30 December 2026: "I want Ingenium's Full, Gift
+      # adn Demo editions to be made for all of my devices and not just the Windows laptop")
+      *-Full-Android-Fire.apk) echo "| $n | **Ingenium Full**, the full edition, for Fire tablets and Android: Ingenium itself (the same app, signed with the same key), so installed over the master edition it replaces it, keeps its work and asks once to bring it in. Without the built-in models. | Open it on the tablet and tap Install (allow \"Apps from Unknown Sources\" once). Then open the Models page and tap Install both. |" ;;
+      *-Gift-Android-Fire.apk) echo "| $n | **Ingenium Gift**, the edition for friends and family, for Fire tablets and Android: an app of its own with its own data, beside any other. Without the built-in models. | Open it on the tablet and tap Install (allow \"Apps from Unknown Sources\" once). Then open the Models page and tap Install both. |" ;;
+      *-Demo-Android-Fire.apk) echo "| $n | **Ingenium Demo**, the demonstration edition, for Fire tablets and Android: an app of its own with its own data. Without the built-in models. | Open it on the tablet and tap Install (allow \"Apps from Unknown Sources\" once). Then open the Models page and tap Install both. |" ;;
+      *-Full-iPhone-iPad-unsigned.ipa) echo "| $n | **Ingenium Full**, the full edition, for iPhone and iPad: Ingenium itself (the same app id), so installed with the same tool and Apple ID it replaces the master edition and keeps its work. Without the built-in model. | Install from a computer with Sideloadly or AltStore, signing in with your Apple ID. Then open the Models page and install the two models there. |" ;;
+      *-Gift-iPhone-iPad-unsigned.ipa) echo "| $n | **Ingenium Gift**, the edition for friends and family, for iPhone and iPad: an app of its own with its own data. Without the built-in model. | Install from a computer with Sideloadly or AltStore, signing in with your Apple ID. Then open the Models page and install the two models there. |" ;;
+      *-Demo-iPhone-iPad-unsigned.ipa) echo "| $n | **Ingenium Demo**, the demonstration edition, for iPhone and iPad: an app of its own with its own data. Without the built-in model. | Install from a computer with Sideloadly or AltStore, signing in with your Apple ID. Then open the Models page and install the two models there. |" ;;
       *-Android-Fire-no-model.apk) echo "| $n | The same Android app without the built-in models (57 MB) | If the full app will not install (it needs about 3 GB free on the tablet's own storage while installing), install this one, open the Models page and tap Install both: the same two models come into the app, checked by fingerprint. Over the full app, it frees the built-in models' space; the models you added stay. |" ;;
       *-Android-Fire.apk) echo "| **$n** | Fire tablets and Android phones and tablets | Open it on the tablet and tap Install (allow \"Apps from Unknown Sources\" once). |" ;;
       *-iPhone-iPad-no-model-unsigned.ipa) if [ "$FULL_IPA" = 1 ]; then echo "| $n | The same iPhone and iPad app without the built-in model | Optional. Install it with the same tool and Apple ID, over the full app. |"; else echo "| **$n** | **Start here** for iPhone and iPad: the app without its built-in model (with the model inside, it is over the 2 GB this page takes) | Install from a computer with Sideloadly or AltStore, signing in with your Apple ID. Then open the Models page and install the two models there. |"; fi ;;
